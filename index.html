@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Offline Font Converter (TTF to WOFF)</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background-color: #f4f7f6;
+            color: #333;
+            max-width: 600px;
+            margin: 40px auto;
+            padding: 20px;
+        }
+        .container {
+            background: white;
+            padding: 30px;
+            border-radius: 8px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.05);
+        }
+        h1 {
+            font-size: 24px;
+            margin-bottom: 10px;
+            color: #2c3e50;
+        }
+        p {
+            color: #666;
+            font-size: 14px;
+            margin-bottom: 20px;
+        }
+        .drop-zone {
+            border: 2px dashed #3498db;
+            padding: 30px;
+            text-align: center;
+            border-radius: 6px;
+            background: #fbfcfd;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+        .drop-zone:hover {
+            background: #f2f8fc;
+        }
+        input[type="file"] {
+            display: none;
+        }
+        .btn {
+            display: inline-block;
+            background: #2ecc71;
+            color: white;
+            padding: 10px 20px;
+            border: none;
+            border-radius: 4px;
+            font-weight: bold;
+            text-decoration: none;
+            margin-top: 20px;
+            cursor: pointer;
+            display: none;
+        }
+        .btn:hover {
+            background: #27ae60;
+        }
+        #status {
+            margin-top: 15px;
+            font-weight: bold;
+            font-size: 14px;
+        }
+        .success { color: #27ae60; }
+        .error { color: #e74c3c; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>TTF to WOFF Converter</h1>
+    <p>Convert TrueType fonts (.ttf) to Web Open Font Format (.woff) instantly. 100% local, offline, and secure.</p>
+    
+    <div class="drop-zone" id="dropZone">
+        <span id="dropZoneText">Click or Drag & Drop a .ttf font file here</span>
+        <input type="file" id="fileInput" accept=".ttf">
+    </div>
+
+    <div id="status"></div>
+    <a id="downloadBtn" class="btn">Download .woff Font</a>
+</div>
+
+<script>
+    const dropZone = document.getElementById('dropZone');
+    const fileInput = document.getElementById('fileInput');
+    const status = document.getElementById('status');
+    const downloadBtn = document.getElementById('downloadBtn');
+
+    // Trigger file input click
+    dropZone.addEventListener('click', () => fileInput.click());
+
+    // Drag and drop handlers
+    dropZone.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        dropZone.style.background = '#e8f4fd';
+    });
+
+    dropZone.addEventListener('dragleave', () => {
+        dropZone.style.background = '#fbfcfd';
+    });
+
+    dropZone.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dropZone.style.background = '#fbfcfd';
+        const files = e.dataTransfer.files;
+        if (files.length > 0) handleFile(files[0]);
+    });
+
+    fileInput.addEventListener('change', (e) => {
+        if (e.target.files.length > 0) handleFile(e.target.files[0]);
+    });
+
+    function handleFile(file) {
+        if (!file.name.endsWith('.ttf')) {
+            showStatus('Please select a valid .ttf font file.', 'error');
+            downloadBtn.style.display = 'none';
+            return;
+        }
+
+        showStatus('Processing font file...', '');
+        
+        const reader = new FileReader();
+        reader.onload = function(e) {
+            try {
+                const ttfBuffer = e.target.result;
+                const woffBuffer = convertTtfToWoff(ttfBuffer);
+                
+                // Create download link
+                const blob = new Blob([woffBuffer], { type: 'font/woff' });
+                const url = URL.createObjectURL(blob);
+                
+                const outputName = file.name.replace('.ttf', '.woff');
+                downloadBtn.href = url;
+                downloadBtn.download = outputName;
+                downloadBtn.style.display = 'inline-block';
+                
+                showStatus(`Success! "${outputName}" is ready.`, 'success');
+            } catch (err) {
+                showStatus('Error converting font structure: ' + err.message, 'error');
+                downloadBtn.style.display = 'none';
+            }
+        };
+        
+        reader.readAsArrayBuffer(file);
+    }
+
+    function showStatus(text, className) {
+        status.textContent = text;
+        status.className = className;
+    }
+
+    /**
+     * Helper to write UInt32 into DataView
+     */
+    function writeUint32(view, offset, value) {
+        view.setUint32(offset, value, false); // Big endian
+    }
+
+    /**
+     * Converts a TTF ArrayBuffer into an uncompressed WOFF ArrayBuffer
+     */
+    function convertTtfToWoff(ttfBuffer) {
+        const ttfView = new DataView(ttfBuffer);
+        
+        // Read TTF Header data
+        const numTables = ttfView.getUint16(4, false);
+        
+        // Calculate offsets and WOFF header sizing
+        // WOFF Header is 44 bytes long
+        const woffHeaderSize = 44;
+        const woffTableDirSize = numTables * 20; // 20 bytes per table entry in WOFF
+        
+        // Target length: WOFF Header + Table Directory + actual TTF data blocks padded
+        // For standard vanilla uncompressed WOFF, data blocks match TTF closely.
+        // We'll map the tables dynamically.
+        
+        let ttfTables = [];
+        let currentTtfOffset = 12; // TTF Offset past header
+        
+        for (let i = 0; i < numTables; i++) {
+            const tag = ttfView.getUint32(currentTtfOffset, false);
+            const checkSum = ttfView.getUint32(currentTtfOffset + 4, false);
+            const offset = ttfView.getUint32(currentTtfOffset + 8, false);
+            const length = ttfView.getUint32(currentTtfOffset + 12, false);
+            
+            ttfTables.push({ tag, checkSum, offset, length });
+            currentTtfOffset += 16;
+        }
+        
+        // Sort tables alphabetically by tag (required by WOFF spec)
+        ttfTables.sort((a, b) => a.tag - b.tag);
+        
+        // Calculate total size of the final WOFF file
+        let totalWoffSize = woffHeaderSize + woffTableDirSize;
+        for (let i = 0; i < ttfTables.length; i++) {
+            // pad length to 4-byte boundaries
+            const paddedLength = Math.ceil(ttfTables[i].length / 4) * 4;
+            totalWoffSize += paddedLength;
+        }
+        
+        const woffBuffer = new ArrayBuffer(totalWoffSize);
+        const woffView = new DataView(woffBuffer);
+        
+        // 1. Write WOFF Header
+        writeUint32(woffView, 0, 0x774F4646); // signature: 'wOFF'
+        writeUint32(woffView, 4, 0x00010000); // flavor: TrueType
+        writeUint32(woffView, 8, totalWoffSize); // length
+        woffView.setUint16(12, numTables, false); // numTables
+        woffView.setUint16(14, 0, false); // reserved
+        writeUint32(woffView, 16, ttfBuffer.byteLength); // totalSfntSize
+        woffView.setUint16(20, 1, false); // majorVersion
+        woffView.setUint16(22, 0, false); // minorVersion
+        writeUint32(woffView, 24, 0); // metaOffset (0 = none)
+        writeUint32(woffView, 28, 0); // metaLength
+        writeUint32(woffView, 32, 0); // metaOrigLength
+        writeUint32(woffView, 36, 0); // privOffset
+        writeUint32(woffView, 40, 0); // privLength
+        
+        // 2. Write Table Directory & Copy Table Data
+        let woffTableDirOffset = woffHeaderSize;
+        let woffDataOffset = woffHeaderSize + woffTableDirSize;
+        
+        const ttfUint8Array = new Uint8Array(ttfBuffer);
+        const woffUint8Array = new Uint8Array(woffBuffer);
+        
+        for (let i = 0; i < ttfTables.length; i++) {
+            const table = ttfTables[i];
+            const paddedLength = Math.ceil(table.length / 4) * 4;
+            
+            // Write directory entry
+            writeUint32(woffView, woffTableDirOffset, table.tag);
+            writeUint32(woffView, woffTableDirOffset + 4, woffDataOffset); // offset in WOFF
+            writeUint32(woffView, woffTableDirOffset + 8, table.length);   // compLength (uncompressed = original length)
+            writeUint32(woffView, woffTableDirOffset + 12, table.length);  // origLength
+            writeUint32(woffView, woffTableDirOffset + 16, table.checkSum);
+            
+            // Copy actual table data from TTF source to WOFF target
+            const sourceSegment = ttfUint8Array.subarray(table.offset, table.offset + table.length);
+            woffUint8Array.set(sourceSegment, woffDataOffset);
+            
+            woffTableDirOffset += 20;
+            woffDataOffset += paddedLength;
+        }
+        
+        return woffBuffer;
+    }
+</script>
+
+</body>
+</html>
